@@ -320,11 +320,13 @@
             const winds = [];
             const stationNames = [];
 
-            const token = 'c651d1e209fa4443a42eeef956180701';
+            // The Synoptic token stays in the dashboard-data Cloudflare worker
+            // (Alta.Hydromet repo, scripts/dashboard_data_worker.js); this page never sees it
+            const DATA_PROXY = 'https://dashboard-data.tyleryok01.workers.dev';
 
             for (const stid of stidList) {
                 // Timeseries over the last 6h so slow reporters (hourly SNOTELs) still yield 3 wind obs
-                const apiUrl = `https://api.synopticdata.com/v2/stations/timeseries?stid=${stid}&recent=360&vars=air_temp,wind_speed&units=english&token=${token}`;
+                const apiUrl = `${DATA_PROXY}/synoptic?stid=${stid}&recent=360&vars=air_temp,wind_speed&units=english`;
 
                 // Synoptic occasionally returns truncated JSON — retry a couple times
                 for (let attempt = 1; attempt <= 3; attempt++) {
