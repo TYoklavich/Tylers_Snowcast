@@ -184,7 +184,7 @@
         </header>
         <div class="cards-grid" id="cardsContainer"></div>
         <footer>
-            <p>Snow data from <a href="https://www.weather.gov" target="_blank">api.weather.gov</a> · Temperature from <a href="https://mesowest.utah.edu" target="_blank">MesoWest</a></p>
+            <p>Snow data from <a href="https://www.weather.gov" target="_blank">api.weather.gov</a> · Temperature from <a href="https://viewer.synopticdata.com/mw" target="_blank">MesoWest</a></p>
             <p class="mode-hint">Point = NWS Gridpoint Model Total&nbsp; | &nbsp;Range = min-max scraped from text forecast</p>
         </footer>
     </div>
@@ -542,7 +542,7 @@
                     tempEl.style.cursor = 'pointer';
                     tempEl.onclick = () => {
                         const firstStation = data.stationIds[0];
-                        window.open(`https://mesowest.utah.edu/cgi-bin/droman/meso_base_dyn.cgi?stn=${firstStation}`, '_blank');
+                        window.open(`https://viewer.synopticdata.com/table/${firstStation}/basic-weather/now`, '_blank');
                     };
                 } else {
                     tempEl.textContent = '--°F';
