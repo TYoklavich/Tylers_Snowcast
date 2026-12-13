@@ -7,6 +7,7 @@
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>❄️</text></svg>">
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
+        html { touch-action: manipulation; } /* no double-tap zoom delay on taps */
         body {
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
@@ -37,7 +38,9 @@
             flex-direction: column;
             justify-content: space-between;
         }
-        .card:hover { transform: translateY(-4px); box-shadow: 0 20px 40px rgba(0,0,0,0.3); }
+        @media (hover: hover) { /* touch screens have no hover; it only sticks after a tap */
+            .card:hover { transform: translateY(-4px); box-shadow: 0 20px 40px rgba(0,0,0,0.3); }
+        }
 
         .master-bar {
             position: sticky; top: 10px; z-index: 100; /* stays in view while the cards scroll */
@@ -183,6 +186,9 @@
             .master-bar .master-title { display: none; } /* keep the sticky bar short on phones */
             .master-bar .cutoff-date { font-size: 0.9rem; }
             .master-slider-wrap { flex-basis: 100%; }
+            /* blur is costly to scroll on phones; the cards sit on a plain gradient anyway */
+            .card { backdrop-filter: none; transition: none; }
+            .master-bar { backdrop-filter: none; background: rgba(20, 25, 55, 0.97); }
         }
     </style>
 </head>
@@ -377,32 +383,51 @@
             return null;
         }
 
+        // Plain requests: a custom User-Agent header makes Safari and Firefox send an extra
+        // permission request before every call, which doubled the traffic on phones
+        async function nwsJson(url) {
+            const r = await fetch(url);
+            if (!r.ok) throw new Error(`NWS error: ${r.status}`);
+            return r.json();
+        }
+
+        // A location's forecast grid never changes, so look it up once and remember it
+        async function getGridInfo(location, refresh) {
+            const key = `nwsgrid:${location.lat},${location.lon}`;
+            if (!refresh) {
+                try {
+                    const cached = JSON.parse(localStorage.getItem(key));
+                    if (cached && cached.gridUrl && cached.forecastUrl) return cached;
+                } catch (e) {}
+            }
+            const props = (await nwsJson(`https://api.weather.gov/points/${location.lat},${location.lon}`)).properties;
+            const info = {
+                gridUrl: `https://api.weather.gov/gridpoints/${props.gridId}/${props.gridX},${props.gridY}`,
+                forecastUrl: props.forecast
+            };
+            try { localStorage.setItem(key, JSON.stringify(info)); } catch (e) {}
+            return info;
+        }
+
         async function fetchSnowfallData(location) {
-            const pointsUrl = `https://api.weather.gov/points/${location.lat},${location.lon}`;
-            const pointsResponse = await fetch(pointsUrl, { headers: { 'User-Agent': 'SnowForecast' } });
-            if (!pointsResponse.ok) throw new Error(`Grid error: ${pointsResponse.status}`);
-            
-            const pointsData = await pointsResponse.json();
-            const { gridId, gridX, gridY } = pointsData.properties;
-            const forecastUrl = pointsData.properties.forecast;
-            
-            const gridUrl = `https://api.weather.gov/gridpoints/${gridId}/${gridX},${gridY}`;
-            const gridResponse = await fetch(gridUrl, { headers: { 'User-Agent': 'SnowForecast' } });
-            if (!gridResponse.ok) throw new Error(`Gridpoint error: ${gridResponse.status}`);
-            const gridData = await gridResponse.json();
-            
-            let textPeriods = [];
+            let info = await getGridInfo(location, false);
+
+            // Station temperature, snow grid and written forecast load side by side
+            const mesoPromise = fetchMesoWestTemp(location.stid).catch(() => null);
+            const textFor = i => nwsJson(i.forecastUrl).then(d => d.properties.periods || []).catch(() => []);
+            let textPromise = textFor(info);
+
+            let gridData;
             try {
-                const textResponse = await fetch(forecastUrl, { headers: { 'User-Agent': 'SnowForecast' } });
-                if (textResponse.ok) {
-                    const textData = await textResponse.json();
-                    textPeriods = textData.properties.periods || [];
-                }
-            } catch (e) {}
-            
-            // Fetch temp from MesoWest
-            const mesoResult = await fetchMesoWestTemp(location.stid);
-            
+                gridData = await nwsJson(info.gridUrl);
+            } catch (e) {
+                // The remembered grid may be out of date: look it up again once
+                info = await getGridInfo(location, true);
+                textPromise = textFor(info);
+                gridData = await nwsJson(info.gridUrl);
+            }
+            const [textPeriods, mesoResult] = await Promise.all([textPromise, mesoPromise]);
+
             return {
                 quantitative: gridData.properties.snowfallAmount?.values || [],
                 uom: gridData.properties.snowfallAmount?.uom || 'wmoUnit:mm',
