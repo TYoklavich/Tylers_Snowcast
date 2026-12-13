@@ -11,7 +11,7 @@
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
             min-height: 100vh;
-            padding: 30px 20px 130px; /* bottom clearance for fixed master bar */
+            padding: 30px 20px;
             color: #fff;
         }
         .container { max-width: 1500px; margin: 0 auto; }
@@ -40,16 +40,16 @@
         .card:hover { transform: translateY(-4px); box-shadow: 0 20px 40px rgba(0,0,0,0.3); }
 
         .master-bar {
-            position: fixed; bottom: 0; left: 0; right: 0; z-index: 100;
+            position: sticky; top: 10px; z-index: 100; /* stays in view while the cards scroll */
             display: flex; align-items: center; justify-content: center;
             flex-wrap: wrap; gap: 10px 28px;
-            padding: 12px 20px;
+            padding: 12px 20px; margin-bottom: 20px;
             background: rgba(20, 25, 55, 0.88);
             backdrop-filter: blur(14px);
-            border-top: 1px solid rgba(116,235,213,0.35);
+            border: 1px solid rgba(116,235,213,0.35); border-radius: 16px;
         }
         .master-bar .master-title { font-weight: 700; color: #74ebd5; letter-spacing: 1px; font-size: 0.95rem; white-space: nowrap; }
-        .master-info { display: flex; align-items: center; gap: 12px; }
+        .master-info { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
         .master-slider-wrap { display: flex; flex-direction: column; gap: 5px; flex: 1 1 280px; max-width: 520px; }
         .master-bar input[type="range"] { width: 100%; height: 12px; border-radius: 6px; }
         .master-bar input[type="range"]::-webkit-slider-thumb { width: 30px; height: 30px; }
@@ -68,6 +68,7 @@
             display: flex;
             justify-content: space-between;
             align-items: flex-start;
+            gap: 8px;
             margin-bottom: 28px;
         }
         .location-name {
@@ -77,9 +78,10 @@
             display: flex;
             align-items: center;
             gap: 8px;
+            min-width: 0;
         }
         .location-emoji { font-size: 1.2rem; }
-        .temp-section { text-align: right; }
+        .temp-section { text-align: right; white-space: nowrap; }
         .current-temp {
             font-size: 1.5rem;
             font-weight: 600;
@@ -157,7 +159,6 @@
            so there are always exactly two card rows spanning the screen */
         @media (min-width: 1024px) {
             html, body { height: 100%; }
-            body { padding-bottom: 110px; }
             .container { min-height: 100%; display: flex; flex-direction: column; }
             .cards-grid {
                 flex: 1; min-height: 0; align-items: stretch;
@@ -166,14 +167,22 @@
             }
             .group > .card { flex: 1; }
             .card { padding: 28px clamp(14px, 2.2vw, 32px); }
+            /* five columns get narrow near 1024px: scale the card text with the screen */
+            .location-name { font-size: clamp(0.85rem, 1.15vw, 1.1rem); gap: clamp(4px, 0.5vw, 8px); }
+            .location-emoji { font-size: clamp(0.95rem, 1.25vw, 1.2rem); }
+            .current-temp { font-size: clamp(1.1rem, 1.6vw, 1.5rem); }
+            .snow-amount { font-size: clamp(1.5rem, 2.1vw, 2rem); }
             footer { margin-top: 16px; }
         }
 
         @media (max-width: 600px) {
-            body { padding: 24px 14px 190px; } /* taller clearance: master bar wraps on phones */
+            body { padding: 24px 14px; }
             h1 { font-size: 1.75rem; }
             .cards-grid { grid-template-columns: 1fr; }
-            .master-bar { gap: 8px 18px; }
+            .master-bar { gap: 8px 18px; padding: 10px 14px; top: 6px; }
+            .master-bar .master-title { display: none; } /* keep the sticky bar short on phones */
+            .master-bar .cutoff-date { font-size: 0.9rem; }
+            .master-slider-wrap { flex-basis: 100%; }
         }
     </style>
 </head>
@@ -185,7 +194,7 @@
         <div class="cards-grid" id="cardsContainer"></div>
         <footer>
             <p>Snow data from <a href="https://www.weather.gov" target="_blank">api.weather.gov</a> · Temperature from <a href="https://viewer.synopticdata.com/mw" target="_blank">MesoWest</a></p>
-            <p class="mode-hint">Point = NWS Gridpoint Model Total&nbsp; | &nbsp;Range = min-max scraped from text forecast</p>
+            <p class="mode-hint">Point = NWS Gridpoint Model Total&nbsp; | &nbsp;Range = low to high from the NWS written forecast</p>
         </footer>
     </div>
 
@@ -438,26 +447,38 @@
             return { start, end: new Date(start.getTime() + ms) };
         }
 
-        function extractTextRanges(textPeriods, cutoff) {
+        // Numbers as the NWS writes them: digits or words ("around one inch", "an inch")
+        const NUM_WORDS = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6,
+                            seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+        const NUM = '(\\d+(?:\\.\\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)';
+        const toNum = s => (s.toLowerCase() in NUM_WORDS ? NUM_WORDS[s.toLowerCase()] : parseFloat(s));
+        const HALF = '(?:a |one )?half (?:an |of an )?inch';
+        const RE_LESS_HALF = new RegExp(`less than ${HALF}`, 'i');
+        const RE_NEAR_HALF = new RegExp(`(?:around|about|near) ${HALF}`, 'i');
+        const RE_HALF = new RegExp(HALF, 'i');
+        const RE_TO = new RegExp(`${NUM}\\s*to\\s*${NUM}\\s*inch`, 'i');
+        const RE_LESS = new RegExp(`less than ${NUM}\\s*inch`, 'i');
+        const RE_UPTO = new RegExp(`up to ${NUM}\\s*inch`, 'i');
+        const RE_NEAR = new RegExp(`(?:around|about|near)\\s+${NUM}\\s*inch`, 'i');
+
+        // Snow range (inches) stated in one forecast period's text, or null if it states none.
+        // Only sentences about snow count, so rain or ice amounts are never read as snow.
+        function snowRangeFromText(text) {
             let min = 0, max = 0, found = false;
-            textPeriods.forEach(p => {
-                if (new Date(p.startTime) > cutoff) return;
-                const d = p.detailedForecast;
-                (d.match(/(\d+)\s*to\s*(\d+)\s*inch/gi) || []).forEach(m => {
-                    const n = m.match(/(\d+)\s*to\s*(\d+)/);
-                    if (n) { min += +n[1]; max += +n[2]; found = true; }
-                });
-                (d.match(/(?:around|about|near)\s+(\d+)\s*inch/gi) || []).forEach(m => {
-                    const v = +m.match(/(\d+)/)[1];
-                    min += v; max += v; found = true;
-                });
-                (d.match(/less than (?:a |one |(\d+)\s*)inch/gi) || []).forEach(() => { max += 1; found = true; });
-                (d.match(/up to (\d+)\s*inch/gi) || []).forEach(m => {
-                    max += +m.match(/(\d+)/)[1]; found = true;
-                });
-                (d.match(/(?:a |one )half (?:an )?inch|half an inch/gi) || []).forEach(() => { max += 0.5; found = true; });
+            (text || '').split(/(?<=\.)\s+/).forEach(s => {
+                if (!/snow/i.test(s)) return;
+                let m;
+                if (RE_LESS_HALF.test(s)) { max += 0.5; }
+                else if (RE_NEAR_HALF.test(s)) { min += 0.5; max += 0.5; }
+                else if ((m = s.match(RE_TO))) { min += toNum(m[1]); max += toNum(m[2]); }
+                else if ((m = s.match(RE_LESS))) { max += toNum(m[1]); }
+                else if ((m = s.match(RE_UPTO))) { max += toNum(m[1]); }
+                else if ((m = s.match(RE_NEAR))) { min += toNum(m[1]); max += toNum(m[1]); }
+                else if (RE_HALF.test(s)) { max += 0.5; }
+                else if (!/little or no snow/i.test(s)) return;
+                found = true;
             });
-            return { min, max, found };
+            return found ? { min, max } : null;
         }
 
         function toInches(value, uom) {
@@ -466,26 +487,64 @@
             return value / 25.4; // wmoUnit:mm (NWS default)
         }
 
-        function calculateSnowfall(data, days, useRange) {
-            const cutoff = getCutoffDate(days);
-            const now = new Date();
+        // Gridded snowfall (inches) between two times (ms). Blocks partly outside are pro-rated.
+        function gridSnowBetween(data, fromMs, toMs) {
             let total = 0;
-
             (data.quantitative || []).forEach(item => {
                 if (item.value === null) return;
                 const { start, end } = parseValidTime(item.validTime);
-                // Pro-rate blocks partially outside [now, cutoff] to the overlapping fraction
-                const overlapStart = Math.max(start.getTime(), now.getTime());
-                const overlapEnd = Math.min(end.getTime(), cutoff.getTime());
+                const overlapStart = Math.max(start.getTime(), fromMs);
+                const overlapEnd = Math.min(end.getTime(), toMs);
                 if (overlapEnd <= overlapStart) return;
                 total += item.value * (overlapEnd - overlapStart) / (end.getTime() - start.getTime());
             });
+            return toInches(total, data.uom);
+        }
 
-            const inches = Math.round(toInches(total, data.uom) * 10) / 10;
-            
+        // Range mode: the written forecast's ranges, tied to the grid.
+        //  - each period's range is scaled by the share of that period's gridded snow inside the window
+        //  - after the last period with a written amount, the grid amount is added to both ends
+        //  - the range is widened if needed so it always contains the point estimate
+        function calculateRange(data, nowMs, cutoffMs, point) {
+            let min = 0, max = 0, found = false, coveredTo = nowMs;
+            (data.textPeriods || []).forEach(p => {
+                const ps = new Date(p.startTime).getTime(), pe = new Date(p.endTime).getTime();
+                if (!(pe > ps)) return;
+                const range = snowRangeFromText(p.detailedForecast);
+                if (!range) return;
+                // Earlier periods with no snow sentence count as zero, so coverage runs to here
+                coveredTo = Math.max(coveredTo, Math.min(pe, cutoffMs));
+                const from = Math.max(ps, nowMs), to = Math.min(pe, cutoffMs);
+                if (to <= from) return;
+                found = true;
+                const gridAll = gridSnowBetween(data, ps, pe);
+                const share = gridAll > 0 ? gridSnowBetween(data, from, to) / gridAll : (to - from) / (pe - ps);
+                min += range.min * share;
+                max += range.max * share;
+            });
+            if (!found) return null;
+
+            const beyond = cutoffMs > coveredTo ? gridSnowBetween(data, coveredTo, cutoffMs) : 0;
+            min = Math.min(min + beyond, point);
+            max = Math.max(max + beyond, point);
+
+            const half = v => Math.round(v * 2) / 2; // nearest half inch
+            // Rounding must not push the point estimate outside the range
+            const lo = Math.min(half(min), Math.floor(point * 2 + 1e-9) / 2);
+            let hi = Math.max(half(max), Math.ceil(point * 2 - 1e-9) / 2);
+            if (hi === 0 && max > 0) hi = 0.5;
+            return { min: lo, max: hi };
+        }
+
+        function calculateSnowfall(data, days, useRange) {
+            const cutoffMs = getCutoffDate(days).getTime();
+            const nowMs = Date.now();
+            const point = gridSnowBetween(data, nowMs, cutoffMs);
+            const inches = Math.round(point * 10) / 10;
+
             if (useRange) {
-                const { min, max, found } = extractTextRanges(data.textPeriods, cutoff);
-                if (found && max > 0) return { min, max, isPoint: false };
+                const range = calculateRange(data, nowMs, cutoffMs, point);
+                if (range) return { min: range.min, max: range.max, isPoint: false };
             }
             return { min: inches, max: inches, isPoint: true };
         }
@@ -515,7 +574,7 @@
                 html += `<section class="group"><div class="group-header">${group}</div>${groupLocs.map(createCardHTML).join('')}</section>`;
             });
             container.innerHTML = html;
-            document.body.insertAdjacentHTML('beforeend', createMasterBar());
+            container.insertAdjacentHTML('beforebegin', createMasterBar());
 
             // Init master slider display
             applyMasterDays();
