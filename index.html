@@ -360,7 +360,9 @@
                             const windSeries = (obs.wind_speed_set_1 || []).filter(v => v !== null && v !== undefined);
                             if (windSeries.length > 0) {
                                 const last3 = windSeries.slice(-3); // average of 3 most recent obs
-                                winds.push(last3.reduce((a, b) => a + b, 0) / last3.length);
+                                // Synoptic's "english" units send wind in knots; the card shows mph
+                                const toMph = /knot/i.test(data.UNITS?.wind_speed || '') ? 1.15078 : 1;
+                                winds.push(toMph * last3.reduce((a, b) => a + b, 0) / last3.length);
                             }
                         }
                         break;
